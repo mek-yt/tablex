@@ -303,6 +303,7 @@ impl AppRoot {
         let is_cell_detail = tab.kind == TabKind::CellDetail;
         let history = (tab.kind == TabKind::History).then(|| self.history.view.clone()).flatten();
         let tasks = (tab.kind == TabKind::Tasks).then(|| self.tasks.view.clone()).flatten();
+        let replication_groups = (tab.kind == TabKind::ReplicationGroups).then(|| self.replication_groups.view.clone()).flatten();
         let is_diagram = tab.kind == TabKind::Diagram;
         let is_source = tab.kind == TabKind::Source;
         let is_compare = tab.kind == TabKind::Compare;
@@ -316,6 +317,7 @@ impl AppRoot {
         let process_list = (tab.kind == TabKind::ProcessList).then(|| self.process_lists.get(&tab_id).cloned()).flatten();
         let gridfs = (tab.kind == TabKind::GridFs).then(|| self.gridfs_views.get(&tab_id).cloned()).flatten();
         let dashboard = (tab.kind == TabKind::Dashboard).then(|| self.dashboards.get(&tab_id).cloned()).flatten();
+        let replication = (tab.kind == TabKind::Replication).then(|| self.replications.get(&tab_id).cloned()).flatten();
         let user_dashboard = (tab.kind == TabKind::UserDashboard).then(|| self.user_dashboards.views.get(&tab_id).cloned()).flatten();
         let redis_slowlog = (tab.kind == TabKind::RedisSlowlog).then(|| self.redis_slowlogs.get(&tab_id).cloned()).flatten();
         let nats = (tab.kind == TabKind::Nats).then(|| match self.nats_tabs.get(&tab_id) {
@@ -510,6 +512,7 @@ impl AppRoot {
         let process_list = process_list.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let gridfs = gridfs.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let dashboard = dashboard.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let replication = replication.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let user_dashboard = user_dashboard.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let redis_slowlog = redis_slowlog.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let redis_pubsub = redis_pubsub.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
@@ -523,6 +526,7 @@ impl AppRoot {
         let cell_detail = is_cell_detail.then(|| self.render_cell_detail_host(tab_id));
         let history = history.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let tasks = tasks.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let replication_groups = replication_groups.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let driver_manager = if is_driver_manager {
             self.render_driver_manager(window, cx)
         } else {
@@ -620,6 +624,7 @@ impl AppRoot {
             .children(process_list)
             .children(gridfs)
             .children(dashboard)
+            .children(replication)
             .children(user_dashboard)
             .children(redis_slowlog)
             .children(redis_pubsub)
@@ -634,6 +639,7 @@ impl AppRoot {
             .children(cell_detail)
             .children(history)
             .children(tasks)
+            .children(replication_groups)
             .children(result_content)
             .children(drop_highlight)
             .into_any_element()

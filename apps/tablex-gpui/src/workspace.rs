@@ -64,6 +64,10 @@ pub enum TabKind {
     /// The live charts of a connection's server (one tab per connection): the connection is in the tab's identity fields; the charts
     /// are a `DashboardView` entity of the app. Never persisted: the history is a live read of the server and stays in memory.
     Dashboard,
+    /// The replication health and link detection of a connection (one tab per connection): the connection is in the
+    /// tab's identity fields; the tab is a `ReplicationView` entity of the app. Never persisted: it is a live read of
+    /// the server, and nothing it shows changes the server.
+    Replication,
     /// A user's dashboard (a grid of saved read queries): its file is in the tab's view, not in the tab's identity. Never
     /// persisted: it reads again when it is opened.
     UserDashboard,
@@ -115,6 +119,9 @@ pub enum TabKind {
     History,
     /// The saved tasks and their runs (singleton; the app keeps the one view). Never persisted: it opens again on demand.
     Tasks,
+    /// The saved replication groups and their status map (singleton; the app keeps the
+    /// one view). Never persisted: it opens again on demand.
+    ReplicationGroups,
     /// A query drawn as tables, joins and a design grid: the connection, database and schema it starts in are in the tab's
     /// identity fields, the builder is a `QueryBuilderView` entity of the app and the tab's SQL is what it generated. Never
     /// persisted: the drawing cannot be read back from SQL.
@@ -787,7 +794,7 @@ enum Slot<'a> {
 /// the start of the tabs row whatever group is shown. Connection-less query
 /// tabs stay in the "Other" chip.
 fn is_global_tab(tab: &Tab) -> bool {
-    tab.is_pinned || matches!(tab.kind, TabKind::Welcome | TabKind::DriverManager | TabKind::Settings | TabKind::History | TabKind::Tasks)
+    tab.is_pinned || matches!(tab.kind, TabKind::Welcome | TabKind::DriverManager | TabKind::Settings | TabKind::History | TabKind::Tasks | TabKind::ReplicationGroups)
 }
 
 /// Where a dragged tab is being dropped.
@@ -838,7 +845,7 @@ fn session_tab(tab: &Tab, runtime: Option<&TabRuntime>) -> Option<crate::gpui_se
         // Singleton utility tab; reopened on demand.
         TabKind::DriverManager | TabKind::Settings => return None,
         // A wizard over a file and a load in flight: nothing to restore.
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::DataDictionary | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::UserDashboard | TabKind::GridFs | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Nats | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::MultiRun | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => return None,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::DataDictionary | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::Replication | TabKind::UserDashboard | TabKind::GridFs | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Nats | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::MultiRun | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::ReplicationGroups | TabKind::QueryBuilder => return None,
     };
     Some(SessionTab {
         kind: kind.into(),
@@ -1277,6 +1284,16 @@ impl WorkspaceState {
             return id;
         }
         self.open_tab_with_kind(TabKind::Tasks, title.to_string())
+    }
+
+    /// Opens the Replication groups tab, or shows the one that is open.
+    pub fn open_replication_groups_tab(&mut self, title: &str) -> u64 {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.kind == TabKind::ReplicationGroups) {
+            let id = tab.id;
+            self.activate_tab(id);
+            return id;
+        }
+        self.open_tab_with_kind(TabKind::ReplicationGroups, title.to_string())
     }
 
     /// "Open data tabs next to the active tab": a new data tab sits right
@@ -1720,6 +1737,16 @@ impl WorkspaceState {
         if let Some(tab) = self.active_tab_mut() {
             tab.connection_id = connection_id.to_string();
             tab.collection = key.to_string();
+        }
+        self.normalize();
+        id
+    }
+
+    /// Opens the Replication tab of a connection.
+    pub fn open_replication_tab(&mut self, connection_id: &str, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::Replication, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
         }
         self.normalize();
         id

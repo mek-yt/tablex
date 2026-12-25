@@ -513,3 +513,542 @@ replication:
     en: "Replicas"
     vi: "Replica"
     zh-CN: 副本
+  not_supported:
+    en: "Replication covers PostgreSQL connections."
+    vi: "Sao chép chỉ hỗ trợ kết nối PostgreSQL."
+    zh-CN: 复制仅支持 PostgreSQL 连接。
+  group_name_placeholder:
+    en: "Group name"
+    vi: "Tên nhóm"
+    zh-CN: 组名称
+  window_closing:
+    en: "The window is closing."
+    vi: "Cửa sổ đang đóng."
+    zh-CN: 窗口正在关闭。
+  detect_needs_two:
+    en: "Check at least two connections to detect links between them."
+    vi: "Chọn ít nhất hai kết nối để phát hiện liên kết giữa chúng."
+    zh-CN: 至少勾选两个连接才能检测它们之间的复制链接。
+  opening_connections:
+    en: "Opening the closed connections — the action runs once they answer."
+    vi: "Đang mở các kết nối đã đóng — thao tác chạy khi chúng sẵn sàng."
+    zh-CN: 正在打开已关闭的连接 — 操作将在连接就绪后执行。
+  save_needs_detection:
+    en: "Run the detection first: only a detected set of links can be saved."
+    vi: "Hãy chạy phát hiện trước: chỉ lưu được bộ liên kết đã phát hiện."
+    zh-CN: 请先运行检测：只能保存检测到的复制链接。
+  save_needs_name:
+    en: "Name the group before saving it."
+    vi: "Hãy đặt tên nhóm trước khi lưu."
+    zh-CN: 保存前请先为组命名。
+  group_saved:
+    en: "Group saved."
+    vi: "Đã lưu nhóm."
+    zh-CN: 组已保存。
+  save_failed:
+    en: "The group could not be saved"
+    vi: "Không thể lưu nhóm"
+    zh-CN: 无法保存组
+  health:
+    en: "Health of this node"
+    vi: "Sức khỏe của nút này"
+    zh-CN: 本节点健康状态
+  running:
+    en: "Running…"
+    vi: "Đang chạy…"
+    zh-CN: 正在运行…
+  run_checks:
+    en: "Run checks"
+    vi: "Chạy kiểm tra"
+    zh-CN: 运行检查
+  not_run:
+    en: "Not run yet."
+    vi: "Chưa chạy."
+    zh-CN: 尚未运行。
+  detection:
+    en: "Link detection"
+    vi: "Phát hiện liên kết"
+    zh-CN: 链接检测
+  detect_links:
+    en: "Detect links"
+    vi: "Phát hiện liên kết"
+    zh-CN: 检测链接
+  save_group:
+    en: "Save as group"
+    vi: "Lưu thành nhóm"
+    zh-CN: 保存为组
+  enabled:
+    en: "enabled"
+    vi: "đã bật"
+    zh-CN: 已启用
+  disabled:
+    en: "disabled"
+    vi: "đã tắt"
+    zh-CN: 已禁用
+  origin:
+    en: "origin %{origin}"
+    vi: "origin %{origin}"
+    zh-CN: origin %{origin}
+  slot:
+    en: "slot %{name}"
+    vi: "slot %{name}"
+    zh-CN: slot %{name}
+  apply_errors:
+    en: "%{count} apply errors"
+    vi: "%{count} lỗi apply"
+    zh-CN: "%{count} 个应用错误"
+  sync_errors:
+    en: "%{count} sync errors"
+    vi: "%{count} lỗi đồng bộ"
+    zh-CN: "%{count} 个同步错误"
+  origin_row:
+    en: "origin"
+    vi: "origin"
+    zh-CN: origin
+  sequences_not_replicated:
+    en: "%{count} sequences — sequences are not replicated; give each node its own offset."
+    vi: "%{count} sequence — sequence không được sao chép; hãy đặt offset riêng cho mỗi nút."
+    zh-CN: "%{count} 个序列 — 序列不会被复制；请为每个节点设置不同的起始值。"
+  no_links:
+    en: "No links detected between the checked connections."
+    vi: "Không phát hiện liên kết nào giữa các kết nối đã chọn."
+    zh-CN: 所选连接之间未检测到复制链接。
+  topology:
+    en: "Topology"
+    vi: "Tô pô"
+    zh-CN: 拓扑
+  unmatched:
+    en: "Unmatched subscription"
+    vi: "Subscription không khớp"
+    zh-CN: 未匹配的订阅
+  level_normal:
+    en: "OK"
+    vi: "OK"
+    zh-CN: 正常
+  level_warn:
+    en: "Warning"
+    vi: "Cảnh báo"
+    zh-CN: 警告
+  level_crit:
+    en: "Critical"
+    vi: "Nghiêm trọng"
+    zh-CN: 严重
+  via_conninfo:
+    en: "matched by conninfo"
+    vi: "khớp theo conninfo"
+    zh-CN: 按 conninfo 匹配
+  via_conninfo_host:
+    en: "matched by host and database"
+    vi: "khớp theo host và database"
+    zh-CN: 按主机和数据库匹配
+  via_slot:
+    en: "matched by slot name"
+    vi: "khớp theo tên slot"
+    zh-CN: 按 slot 名称匹配
+  via_sender:
+    en: "matched by sender address"
+    vi: "khớp theo địa chỉ người gửi"
+    zh-CN: 按发送方地址匹配
+  topology_full_mesh:
+    en: "full mesh"
+    vi: "lưới đầy đủ (full mesh)"
+    zh-CN: 全互联（full mesh）
+  topology_ring:
+    en: "ring"
+    vi: "vòng (ring)"
+    zh-CN: 环形（ring）
+  topology_custom:
+    en: "custom"
+    vi: "tùy chỉnh"
+    zh-CN: 自定义
+  slot_status:
+    en: "wal %{status}"
+    vi: "wal %{status}"
+    zh-CN: wal %{status}
+  slot_inactive:
+    en: "inactive"
+    vi: "không hoạt động"
+    zh-CN: 未激活
+  slot_retained:
+    en: "retains %{mb} MB"
+    vi: "giữ %{mb} MB"
+    zh-CN: 保留 %{mb} MB
+  setup:
+    en: "Setup plan"
+    vi: "Kế hoạch thiết lập"
+    zh-CN: 安装计划
+  plan_setup:
+    en: "Plan setup"
+    vi: "Lập kế hoạch"
+    zh-CN: 规划安装
+  gaps:
+    en: "Privilege gaps"
+    vi: "Thiếu quyền"
+    zh-CN: 权限缺口
+  no_saved_profile:
+    en: "the saved profile could not be read"
+    vi: "không đọc được hồ sơ đã lưu"
+    zh-CN: 无法读取已保存的配置
+  apply:
+    en: "Apply…"
+    vi: "Áp dụng…"
+    zh-CN: 应用…
+  confirm:
+    en: "Apply now"
+    vi: "Áp dụng ngay"
+    zh-CN: 立即应用
+  cancel:
+    en: "Cancel"
+    vi: "Hủy"
+    zh-CN: 取消
+  group_delete:
+    en: "Delete"
+    vi: "Xóa"
+    zh-CN: "删除"
+  group_delete_confirm:
+    en: "Delete the group %{name} and its run history?"
+    vi: "Xóa nhóm %{name} và lịch sử chạy của nó?"
+    zh-CN: "删除组 %{name} 及其运行历史？"
+  group_deleted:
+    en: "The group and its run history are deleted."
+    vi: "Nhóm và lịch sử chạy của nó đã bị xóa."
+    zh-CN: "组及其运行历史已删除。"
+  status_ongoing:
+    en: "ongoing"
+    vi: "đang chạy"
+    zh-CN: "正在进行"
+  status_unused:
+    en: "unused"
+    vi: "không dùng"
+    zh-CN: "未使用"
+  publications_title:
+    en: "Publications (this server publishes)"
+    vi: "Ấn phẩm (máy chủ này phát)"
+    zh-CN: "发布（本服务器发布）"
+  publication_all_tables:
+    en: "all tables"
+    vi: "tất cả các bảng"
+    zh-CN: "所有表"
+  publication_tables:
+    en: "%{count} tables"
+    vi: "%{count} bảng"
+    zh-CN: "%{count} 个表"
+  publication_status_note:
+    en: "PostgreSQL does not record which publication a subscriber reads: the status is the server's active senders."
+    vi: "PostgreSQL không ghi nhận ấn phẩm nào người đăng ký đọc: trạng thái là số người gửi đang hoạt động của máy chủ."
+    zh-CN: "PostgreSQL 不记录订阅方读取哪个发布：状态取自服务器当前的活跃发送方。"
+  drop_publication:
+    en: "publication"
+    vi: "ấn phẩm"
+    zh-CN: "发布"
+  drop_subscription:
+    en: "subscription"
+    vi: "đăng ký"
+    zh-CN: "订阅"
+  drop_confirm:
+    en: "Drop the %{kind} %{name}?"
+    vi: "Xóa %{kind} %{name}?"
+    zh-CN: "删除%{kind} %{name}？"
+  groups_drop_confirm:
+    en: "Drop the %{kind} %{name} on %{node}?"
+    vi: "Xóa %{kind} %{name} trên %{node}?"
+    zh-CN: "在 %{node} 上删除%{kind} %{name}？"
+  drop_keep_slot:
+    en: "Publisher unreachable: keep its slot (SET slot_name = NONE first)"
+    vi: "Máy chủ phát không truy cập được: giữ slot của nó (SET slot_name = NONE trước)"
+    zh-CN: "发布方不可达：保留其槽（先执行 SET slot_name = NONE）"
+  dropped:
+    en: "Dropped %{name}."
+    vi: "Đã xóa %{name}."
+    zh-CN: "已删除 %{name}。"
+  node_remove_confirm:
+    en: "Remove %{name} from the group? Its replication objects are left on the server."
+    vi: "Xóa %{name} khỏi nhóm? Các đối tượng sao chép của nó vẫn nằm trên máy chủ."
+    zh-CN: "从组中删除 %{name}？其复制对象仍保留在服务器上。"
+  node_removed:
+    en: "Node removed from the group."
+    vi: "Đã xóa nút khỏi nhóm."
+    zh-CN: "已从组中删除节点。"
+  node_add:
+    en: "Add node"
+    vi: "Thêm nút"
+    zh-CN: "添加节点"
+  node_add_hint:
+    en: "Pick a connection to add it as a node of this group:"
+    vi: "Chọn một kết nối để thêm làm nút của nhóm này:"
+    zh-CN: "选择一个连接将其添加为此组的节点："
+  node_add_empty:
+    en: "Every saved PostgreSQL connection is already a node of this group."
+    vi: "Mọi kết nối PostgreSQL đã lưu đều đã là nút của nhóm này."
+    zh-CN: "所有已保存的 PostgreSQL 连接都已是此组的节点。"
+  node_added:
+    en: "Node %{name} added to the group."
+    vi: "Đã thêm nút %{name} vào nhóm."
+    zh-CN: "已将节点 %{name} 添加到组。"
+  node_moved:
+    en: "Node moved."
+    vi: "Đã di chuyển nút."
+    zh-CN: "节点已移动。"
+  confirm_apply:
+    en: "This writes %{statements} statements on %{nodes} servers. Run them?"
+    vi: "Thao tác ghi %{statements} câu lệnh trên %{nodes} máy chủ. Chạy không?"
+    zh-CN: 将在 %{nodes} 台服务器上写入 %{statements} 条语句。是否执行？
+  review_fixes:
+    en: "Review privilege fixes"
+    vi: "Xem lại các sửa quyền"
+    zh-CN: 审核权限修复
+  no_fixes:
+    en: "No gap has an account fix."
+    vi: "Không thiếu quyền nào có bản sửa tài khoản."
+    zh-CN: 没有需要账户修复的权限缺口。
+  review_could_not_open:
+    en: "The review could not be opened."
+    vi: "Không mở được bản xem lại."
+    zh-CN: 无法打开审核对话框。
+  monitor:
+    en: "Monitor every 5 min"
+    vi: "Giám sát mỗi 5 phút"
+    zh-CN: 每 5 分钟监控
+  monitor_needs_save:
+    en: "Save the group first: the monitor names it by id."
+    vi: "Hãy lưu nhóm trước: trình giám sát gọi nhóm theo id."
+    zh-CN: 请先保存组：监控任务按 id 引用组。
+  monitor_default_name:
+    en: "Replication health"
+    vi: "Sức khỏe sao chép"
+    zh-CN: 复制健康检查
+  monitoring:
+    en: "Monitoring saved: the Tasks tab runs the health checks every 5 minutes."
+    vi: "Đã lưu giám sát: tab Tác vụ chạy kiểm tra sức khỏe mỗi 5 phút."
+    zh-CN: 监控已保存：任务标签每 5 分钟运行一次健康检查。
+
+  policy:
+    en: "Conflict policy"
+    vi: "Chính sách xung đột"
+    zh-CN: 冲突策略
+  policy_unspecified:
+    en: "Not chosen yet (active-active planning is refused)"
+    vi: "Chưa chọn (lập kế hoạch active-active bị từ chối)"
+    zh-CN: 尚未选择（拒绝 active-active 规划）
+  policy_disjoint:
+    en: "Disjoint ownership (each row written on one node)"
+    vi: "Sở hữu rời rạc (mỗi hàng chỉ ghi trên một nút)"
+    zh-CN: 不相交所有权（每行仅在一个节点写入）
+  policy_detect_repair:
+    en: "Detect and repair (last apply wins, compares find divergence)"
+    vi: "Phát hiện và sửa (ghi cuối thắng, so sánh tìm sai lệch)"
+    zh-CN: 检测并修复（最后应用优先，比较发现差异）
+  policy_hint_unspecified:
+    en: "Choose how writes are handled before planning a mutual mesh."
+    vi: "Chọn cách xử lý ghi trước khi lập kế hoạch nhân bản hai chiều."
+    zh-CN: 在规划双向复制前，先选择写入的处理方式。
+  policy_hint_disjoint:
+    en: "Each row is written on one node only: the application routes writes, so nodes never write the same row."
+    vi: "Mỗi hàng chỉ ghi trên một nút: ứng dụng định tuyến ghi, nên các nút không bao giờ ghi cùng một hàng."
+    zh-CN: 每行仅在一个节点写入：由应用路由写入，节点不会写入同一行。
+  policy_hint_detect_repair:
+    en: "Writes go to any node and the last apply wins; divergence compares are not scheduled yet — watch apply errors in the Log."
+    vi: "Ghi vào bất kỳ nút nào và lần áp dụng cuối thắng; chưa có so sánh sai lệch theo lịch — theo dõi lỗi áp dụng trong Nhật ký."
+    zh-CN: 可写入任意节点，以最后应用为准；尚未安排差异比较 — 请在日志中关注应用错误。
+  topology_source:
+    en: "Plan from"
+    vi: "Lập kế hoạch từ"
+    zh-CN: 规划来源
+  topology_from_detection:
+    en: "Detected links"
+    vi: "Liên kết đã phát hiện"
+    zh-CN: 已检测的链接
+  topology_full_mesh_nodes:
+    en: "Full mesh of the checked nodes"
+    vi: "Lưới đầy đủ của các nút đã chọn"
+    zh-CN: 所选节点的全互联
+
+  groups_title:
+    en: "Replication groups"
+    vi: "Nhóm sao chép"
+    zh-CN: 复制组
+  groups_load_failed:
+    en: "The groups could not be loaded: %{error}"
+    vi: "Không tải được các nhóm: %{error}"
+    zh-CN: "无法加载组：%{error}"
+  groups_empty:
+    en: "No replication group is saved yet. Detect links in a connection's Replication tab and save them as a group."
+    vi: "Chưa có nhóm sao chép nào được lưu. Phát hiện liên kết trong tab Sao chép của một kết nối rồi lưu thành nhóm."
+    zh-CN: "尚未保存任何复制组。请在连接的“复制”标签中检测链接并保存为组。"
+  groups_refresh:
+    en: "Refresh"
+    vi: "Làm mới"
+    zh-CN: 刷新
+  groups_never_run:
+    en: "never run"
+    vi: "chưa chạy"
+    zh-CN: 从未运行
+  group_v2_badge:
+    en: "generalized graph (v2)"
+    vi: "đồ thị tổng quát (v2)"
+    zh-CN: 通用图（v2）
+  group_v2_counts:
+    en: "%{entities} entities · %{links} links (v2)"
+    vi: "%{entities} thực thể · %{links} liên kết (v2)"
+    zh-CN: "%{entities} 个实体 · %{links} 条链接（v2）"
+
+  groups_new:
+    en: "New group…"
+    vi: "Nhóm mới…"
+    zh-CN: "新建组…"
+  groups_setup:
+    en: "Set up a bi-directional replication"
+    vi: "Thiết lập sao chép hai chiều"
+    zh-CN: "设置双向复制"
+  plan_needs_two:
+    en: "Check at least two connections to plan a replication mesh between them."
+    vi: "Chọn ít nhất hai kết nối để lập kế hoạch sao chép giữa chúng."
+    zh-CN: "至少勾选两个连接才能规划它们之间的复制。"
+  phase_publication:
+    en: "① Publications — created on every node first"
+    vi: "① Ấn phẩm — tạo trên mọi nút trước"
+    zh-CN: "① 发布 — 先在所有节点上创建"
+  phase_subscription:
+    en: "② Subscriptions — created once every publication exists"
+    vi: "② Đăng ký — tạo khi mọi ấn phẩm đã tồn tại"
+    zh-CN: "② 订阅 — 在所有发布创建完成后创建"
+  map_title:
+    en: "Status map"
+    vi: "Bản đồ trạng thái"
+    zh-CN: "状态地图"
+  map_check:
+    en: "Check now"
+    vi: "Kiểm tra ngay"
+    zh-CN: "立即检查"
+  map_not_checked:
+    en: "not checked"
+    vi: "chưa kiểm tra"
+    zh-CN: "未检查"
+  map_never_run:
+    en: "Not checked yet — Check now reads every node and colors the map."
+    vi: "Chưa kiểm tra — bấm Kiểm tra ngay để đọc mọi nút và tô màu bản đồ."
+    zh-CN: "尚未检查 — 点击“立即检查”读取所有节点并为地图着色。"
+  map_last_run:
+    en: "Last check: %{message} · %{by}"
+    vi: "Lần kiểm tra cuối: %{message} · %{by}"
+    zh-CN: "上次检查：%{message} · %{by}"
+  map_empty:
+    en: "Save a group to see its map here."
+    vi: "Lưu một nhóm để xem bản đồ ở đây."
+    zh-CN: "保存组后即可在此查看地图。"
+  map_v2_notice:
+    en: "This group is saved as a generalized graph (v2). This build lists it but cannot draw or change it; the saved record is left untouched."
+    vi: "Nhóm này được lưu dưới dạng đồ thị tổng quát (v2). Bản này chỉ liệt kê chứ không vẽ hay thay đổi được; bản ghi đã lưu được giữ nguyên."
+    zh-CN: "此组保存为通用图（v2）。当前版本仅列出该组，无法绘制或修改；已保存的记录保持不变。"
+  feasibility:
+    en: "Feasibility"
+    vi: "Khả thi"
+    zh-CN: 可行性
+  feasibility_ready:
+    en: "The engine can plan this graph as stored."
+    vi: "Engine có thể lập kế hoạch cho đồ thị này như đã lưu."
+    zh-CN: 引擎可以按保存的图进行规划。
+  feasibility_needs_policy:
+    en: "The engine needs a conflict policy before it can plan this graph."
+    vi: "Engine cần một chính sách xung đột trước khi lập kế hoạch cho đồ thị này."
+    zh-CN: 引擎需要先为该图选择冲突策略才能规划。
+  feasibility_unknown:
+    en: "Some facts could not be read, so the engine cannot say yet."
+    vi: "Một số thông tin không đọc được nên engine chưa thể kết luận."
+    zh-CN: 部分信息无法读取，引擎暂时无法判断。
+  feasibility_unsupported:
+    en: "The engine rejects this graph."
+    vi: "Engine từ chối đồ thị này."
+    zh-CN: 引擎拒绝此图。
+  feasibility_dismiss:
+    en: "Dismiss"
+    vi: "Bỏ qua"
+    zh-CN: 关闭
+  map_problems:
+    en: "Problems from the last check"
+    vi: "Vấn đề từ lần kiểm tra cuối"
+    zh-CN: "上次检查发现的问题"
+  map_problem_missing:
+    en: "no result was recorded for this node in the last check"
+    vi: "lần kiểm tra cuối không ghi nhận kết quả cho nút này"
+    zh-CN: "上次检查未记录此节点的结果"
+  problems_node:
+    en: "Node"
+    vi: "Nút"
+    zh-CN: "节点"
+  problems_message:
+    en: "Message"
+    vi: "Thông báo"
+    zh-CN: "消息"
+  problems_empty:
+    en: "No problems recorded — every check read clean."
+    vi: "Không có vấn đề nào — mọi kiểm tra đều đọc sạch."
+    zh-CN: "未记录问题 — 所有检查均读取正常。"
+  box_tab_log:
+    en: "Log"
+    vi: "Nhật ký"
+    zh-CN: "日志"
+  box_tab_listing:
+    en: "Listing"
+    vi: "Danh sách"
+    zh-CN: "列表"
+  objects_empty:
+    en: "No objects recorded yet — Check now reads every node's publications and subscriptions."
+    vi: "Chưa ghi nhận đối tượng — bấm Kiểm tra ngay để đọc ấn phẩm và đăng ký của mọi nút."
+    zh-CN: "尚未记录对象 — 点击“立即检查”读取每个节点的发布和订阅。"
+  objects_name:
+    en: "Name"
+    vi: "Tên"
+    zh-CN: "名称"
+  objects_status:
+    en: "Status"
+    vi: "Trạng thái"
+    zh-CN: "状态"
+  objects_sequences:
+    en: "Sequences"
+    vi: "Chuỗi"
+    zh-CN: "序列"
+  objects_origins:
+    en: "Origins"
+    vi: "Nguồn gốc"
+    zh-CN: "源"
+  problem_sequence_increment:
+    en: "increment differs across nodes (%{detail}) — ids can collide"
+    vi: "increment khác nhau giữa các nút (%{detail}) — id có thể trùng"
+    zh-CN: 各节点的 increment 不同（%{detail}）—— id 可能冲突
+  objects_tables:
+    en: "Tables"
+    vi: "Bảng"
+    zh-CN: "表"
+  problem_table_rows:
+    en: "estimated rows differ across nodes (%{detail}) — lag, divergence, or stale statistics"
+    vi: "số hàng ước tính khác nhau giữa các nút (%{detail}) — độ trễ, sai lệch hoặc thống kê cũ"
+    zh-CN: 各节点的估算行数不同（%{detail}）—— 延迟、差异或统计信息过期
+  objects_publications:
+    en: "Publications"
+    vi: "Ấn phẩm"
+    zh-CN: "发布"
+  objects_subscriptions:
+    en: "Subscriptions"
+    vi: "Đăng ký"
+    zh-CN: "订阅"
+  objects_senders:
+    en: "%{count} active senders"
+    vi: "%{count} luồng gửi đang hoạt động"
+    zh-CN: "%{count} 个活动发送方"
+  advertised_title:
+    en: "Subscribers reach these nodes at (optional — empty keeps the saved address)"
+    vi: "Các máy con truy cập các nút này qua (tùy chọn — để trống giữ địa chỉ đã lưu)"
+    zh-CN: "订阅方通过以下地址访问这些节点（可选 — 留空使用已保存的地址）"
+  advertised_host:
+    en: "host"
+    vi: "máy chủ"
+    zh-CN: "主机"
+  advertised_port:
+    en: "port"
+    vi: "cổng"
+    zh-CN: "端口"
+  advertised_bad_port:
+    en: "The advertised port of %{name} is not a number between 1 and 65535."
+    vi: "Cổng đã khai báo của %{name} không phải là số từ 1 đến 65535."
+    zh-CN: "%{name} 的对外端口不是 1 到 65535 之间的数字。"
