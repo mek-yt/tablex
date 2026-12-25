@@ -146,6 +146,26 @@ struct DriverSymbols {
     mongo_command: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
     /// `dbengine_mongo_gridfs`, resolved when `mongo.gridfs` is advertised.
     mongo_gridfs: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_plan`, resolved when `replication.plan` is
+    /// advertised. Connectionless: the plan is pure, from the body and the facts.
+    postgres_replication_plan: Option<unsafe extern "C" fn(*const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_feasibility`, resolved when
+    /// `replication.feasibility` is advertised. Connectionless: the check is pure,
+    /// from the graph and the facts.
+    postgres_replication_feasibility: Option<unsafe extern "C" fn(*const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_health`, resolved when `replication.health` is
+    /// advertised. Per-connection and read-only.
+    postgres_replication_health: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_discover`, resolved when
+    /// `replication.discovery` is advertised. Per-connection and read-only.
+    postgres_replication_discover: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_facts`, resolved when `replication.facts` is
+    /// advertised. Per-connection and read-only.
+    postgres_replication_facts: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_apply`, resolved when `replication.apply` is
+    /// advertised. Per-connection and mutating; each statement carries the host's
+    /// operation id so cancel interrupts it.
+    postgres_replication_apply: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
     free_string: unsafe extern "C" fn(*mut c_char),
     free_cell_text_batch: unsafe extern "C" fn(*mut CCellTextBatch),
     page_function_table: Option<PageFunctionTableFn>,
@@ -508,6 +528,46 @@ impl DriverHandle {
         self.arrow_function_table.as_ref()
     }
 
+    /// `dbengine_postgres_replication_plan` (capability `replication.plan`): the
+    /// PostgreSQL setup plan, served by the driver. Connectionless and pure: the
+    /// request value is `{group, body, facts}` (the v1 body and the facts read on
+    /// each node), the reply value is `{"plans": [...]}`; a refusal comes back as
+    /// [`LoaderError::DriverRejected`] with code `replication.plan_refused`. Refused
+    /// up front when the driver did not advertise the capability.
+    pub fn postgres_replication_plan(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        self.ensure_open()?;
+        let symbol = self.symbols.postgres_replication_plan.ok_or_else(|| LoaderError::UnsupportedFeature {
+            feature: Capability::ReplicationPlan.as_str().into(),
+        })?;
+        let request = serde_json::to_string(request).map_err(|error| LoaderError::MalformedResponse(error.to_string()))?;
+        let request = CString::new(request).map_err(|error| LoaderError::MalformedResponse(error.to_string()))?;
+        // SAFETY: the symbol was resolved when the capability was advertised; the
+        // request outlives the call and the reply is freed with `free_string`.
+        let response = unsafe { symbol(request.as_ptr()) };
+        let response = self.take_string(response)?;
+        parse_value_envelope(&response)
+    }
+
+    /// `dbengine_postgres_replication_feasibility` (capability
+    /// `replication.feasibility`): the PostgreSQL feasibility check of a generalized
+    /// graph, served by the driver. Connectionless and pure: the request value is
+    /// `{body, facts}` (the v2 graph and the facts read on each node), the reply
+    /// value is `{"report": {...}}`. Refused up front when the driver did not
+    /// advertise the capability.
+    pub fn postgres_replication_feasibility(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        self.ensure_open()?;
+        let symbol = self.symbols.postgres_replication_feasibility.ok_or_else(|| LoaderError::UnsupportedFeature {
+            feature: Capability::ReplicationFeasibility.as_str().into(),
+        })?;
+        let request = serde_json::to_string(request).map_err(|error| LoaderError::MalformedResponse(error.to_string()))?;
+        let request = CString::new(request).map_err(|error| LoaderError::MalformedResponse(error.to_string()))?;
+        // SAFETY: the symbol was resolved when the capability was advertised; the
+        // request outlives the call and the reply is freed with `free_string`.
+        let response = unsafe { symbol(request.as_ptr()) };
+        let response = self.take_string(response)?;
+        parse_value_envelope(&response)
+    }
+
     pub fn connect(self: &Arc<Self>, request_json: &str) -> Result<DriverSession, LoaderError> {
         {
             let _lifecycle = self
@@ -843,6 +903,66 @@ impl DriverHandle {
             connection_id,
             Capability::MetadataTableProperties.as_str(),
             self.symbols.describe_object,
+            request,
+        )
+    }
+
+    /// `dbengine_postgres_replication_health`: the read-only replication health of
+    /// one connection's database, served by the driver.
+    fn postgres_replication_health_raw(
+        &self,
+        connection_id: u64,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, LoaderError> {
+        self.call_optional(
+            connection_id,
+            Capability::ReplicationHealth.as_str(),
+            self.symbols.postgres_replication_health,
+            request,
+        )
+    }
+
+    /// `dbengine_postgres_replication_discover`: the read-only discovery scan of
+    /// one connection's database, served by the driver.
+    fn postgres_replication_discover_raw(
+        &self,
+        connection_id: u64,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, LoaderError> {
+        self.call_optional(
+            connection_id,
+            Capability::ReplicationDiscovery.as_str(),
+            self.symbols.postgres_replication_discover,
+            request,
+        )
+    }
+
+    /// `dbengine_postgres_replication_facts`: the read-only facts read of one
+    /// connection's database, served by the driver.
+    fn postgres_replication_facts_raw(
+        &self,
+        connection_id: u64,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, LoaderError> {
+        self.call_optional(
+            connection_id,
+            Capability::ReplicationFacts.as_str(),
+            self.symbols.postgres_replication_facts,
+            request,
+        )
+    }
+
+    /// `dbengine_postgres_replication_apply`: runs one node's batch of plan
+    /// statements on the connection, served by the driver.
+    fn postgres_replication_apply_raw(
+        &self,
+        connection_id: u64,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, LoaderError> {
+        self.call_optional(
+            connection_id,
+            Capability::ReplicationApply.as_str(),
+            self.symbols.postgres_replication_apply,
             request,
         )
     }
@@ -1226,6 +1346,46 @@ impl Drop for DriverOperation {
 impl DriverSession {
     pub fn connection_id(&self) -> u64 {
         self.connection_id
+    }
+
+    /// `dbengine_postgres_replication_health` (capability `replication.health`): the
+    /// read-only replication health of this session's database, served by the driver.
+    /// The request is `{}` for now; the reply value is the `NodeHealth` wire form of
+    /// `engine-replication::checks`. Without the capability:
+    /// [`LoaderError::UnsupportedFeature`].
+    pub fn postgres_replication_health(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        self.handle.postgres_replication_health_raw(self.connection_id, request)
+    }
+
+    /// `dbengine_postgres_replication_discover` (capability `replication.discovery`):
+    /// the read-only discovery scan of this session's database, served by the driver.
+    /// The request is a `DiscoverRequest` (the node's identity and the configured
+    /// address the match signals use); the reply value is the `DiscoverReply` wire
+    /// form of `engine-replication::discover`. Without the capability:
+    /// [`LoaderError::UnsupportedFeature`].
+    pub fn postgres_replication_discover(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        self.handle.postgres_replication_discover_raw(self.connection_id, request)
+    }
+
+    /// `dbengine_postgres_replication_facts` (capability `replication.facts`): the
+    /// read-only facts read of this session's database, served by the driver — the
+    /// version, the login role and its attributes, `wal_level`, the existing
+    /// publications and subscriptions, and the tables the login may not read or
+    /// own. The request is `{}` for now; the reply value is the `FactsReply` wire
+    /// form of `engine-replication::facts`. Without the capability:
+    /// [`LoaderError::UnsupportedFeature`].
+    pub fn postgres_replication_facts(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        self.handle.postgres_replication_facts_raw(self.connection_id, request)
+    }
+
+    /// `dbengine_postgres_replication_apply` (capability `replication.apply`): runs
+    /// one node's batch of plan statements on this session's connection, served by
+    /// the driver. The request is an `ApplyRequest` (the database and the
+    /// statements, each with the operation id the host allocated for it); the reply
+    /// value is the `ApplyReply` wire form of `engine-replication::apply`. Without
+    /// the capability: [`LoaderError::UnsupportedFeature`].
+    pub fn postgres_replication_apply(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        self.handle.postgres_replication_apply_raw(self.connection_id, request)
     }
 
     pub fn capabilities(&self) -> &DriverCapabilities {
@@ -1668,6 +1828,36 @@ fn resolve_symbols(
             library,
             capabilities.has(Capability::MongoGridfs),
             "dbengine_mongo_gridfs",
+        )?,
+        postgres_replication_plan: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationPlan),
+            "dbengine_postgres_replication_plan",
+        )?,
+        postgres_replication_feasibility: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationFeasibility),
+            "dbengine_postgres_replication_feasibility",
+        )?,
+        postgres_replication_health: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationHealth),
+            "dbengine_postgres_replication_health",
+        )?,
+        postgres_replication_discover: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationDiscovery),
+            "dbengine_postgres_replication_discover",
+        )?,
+        postgres_replication_facts: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationFacts),
+            "dbengine_postgres_replication_facts",
+        )?,
+        postgres_replication_apply: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationApply),
+            "dbengine_postgres_replication_apply",
         )?,
         free_string: bootstrap.free_string,
         free_cell_text_batch: unsafe { load_symbol(library, "dbengine_free_cell_text_batch")? },
