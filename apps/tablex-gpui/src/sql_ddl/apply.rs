@@ -13,6 +13,24 @@ use super::{Planned, Step};
 pub trait StatementRunner {
     fn run(&mut self, sql: &str) -> Result<(), String>;
 
+    /// Runs a batch of statements in order, stopping at the first failure, and
+    /// answers what each attempted statement did (the statements after the failure
+    /// never ran and are absent). The default runs them one by one through
+    /// [`Self::run`]; a driver session may serve the whole batch through its own
+    /// export instead — one round trip, the driver's stop semantics.
+    fn run_batch(&mut self, statements: &[String]) -> Vec<(String, Result<(), String>)> {
+        let mut results = Vec::with_capacity(statements.len());
+        for sql in statements {
+            let outcome = self.run(sql);
+            let stop = outcome.is_err();
+            results.push((sql.clone(), outcome));
+            if stop {
+                break;
+            }
+        }
+        results
+    }
+
     /// [`Self::run`] of a statement whose rows are counted: the rows the server says it changed (`None`: it does not say).
     fn run_counted(&mut self, sql: &str) -> Result<Option<u64>, String> {
         self.run(sql).map(|()| None)

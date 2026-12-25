@@ -483,6 +483,72 @@ impl StatementRunner for DriverApplySession {
         Ok(())
     }
 
+    /// The batch goes through the driver's `replication.apply` export when the
+    /// driver serves it: one call for the whole batch, each statement with the
+    /// operation id this session allocates for it, so the Cancel button interrupts
+    /// the in-flight statement exactly like a single `run` (the registered
+    /// canceller stops whichever statement is in flight and marks the rest
+    /// cancelled before they start). Without the capability the statements run one
+    /// by one, as `run` does.
+    fn run_batch(&mut self, statements: &[String]) -> Vec<(String, Result<(), String>)> {
+        if statements.is_empty() {
+            return Vec::new();
+        }
+        if !self.handle.capabilities().has(engine_driver_api::Capability::ReplicationApply) {
+            let mut results = Vec::with_capacity(statements.len());
+            for sql in statements {
+                let outcome = self.run(sql);
+                let stop = outcome.is_err();
+                results.push((sql.clone(), outcome));
+                if stop {
+                    break;
+                }
+            }
+            return results;
+        }
+        if self.control.is_cancelled() {
+            return vec![(statements[0].clone(), Err(CANCELLED.into()))];
+        }
+        let mut wire = Vec::with_capacity(statements.len());
+        for sql in statements {
+            match self.session.begin_operation() {
+                Ok(operation) => wire.push(engine_replication::apply::ApplyStatement { operation_id: operation.id(), sql: sql.clone() }),
+                Err(error) => return vec![(statements[0].clone(), Err(error.to_string()))],
+            }
+        }
+        let ids: Vec<engine_driver_api::OperationId> = wire.iter().map(|statement| statement.operation_id).collect();
+        let (handle, connection_id) = (Arc::clone(&self.handle), self.session.connection_id());
+        let canceller: Canceller = Arc::new(move || {
+            for operation_id in &ids {
+                let _ = handle.cancel_operation(connection_id, &engine_driver_api::CancelRequest { operation_id: *operation_id });
+            }
+        });
+        if self.control.register(canceller).is_err() {
+            return vec![(statements[0].clone(), Err(CANCELLED.into()))];
+        }
+        let request = engine_replication::apply::ApplyRequest { database: self.database.clone(), statements: wire };
+        let reply = serde_json::to_value(&request)
+            .map_err(|error| error.to_string())
+            .and_then(|request| self.session.postgres_replication_apply(&request).map_err(|error| error.to_string()));
+        self.control.clear_running();
+        let value = match reply {
+            Ok(value) => value,
+            Err(message) => return vec![(statements[0].clone(), Err(crate::sessions::redact_secrets(&message)))],
+        };
+        let parsed: engine_replication::apply::ApplyReply = match serde_json::from_value(value) {
+            Ok(parsed) => parsed,
+            Err(error) => return vec![(statements[0].clone(), Err(format!("the driver's apply reply did not parse: {error}")))],
+        };
+        parsed
+            .results
+            .into_iter()
+            .map(|result| (result.sql, match result.error {
+                Some(error) => Err(crate::sessions::redact_secrets(&error)),
+                None => Ok(()),
+            }))
+            .collect()
+    }
+
     fn finish(&mut self, sql: &str) -> Result<(), String> {
         let page = self.send(sql, false)?;
         let _ = self.session.release_page(page.page_id);
