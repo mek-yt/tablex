@@ -5045,3 +5045,300 @@ fn opengauss_browse_edit_round_trip_and_cancel() {
     drop(operation);
     assert_eq!(h.scalar("SELECT (41 + 1)::text"), "42");
 }
+
+/// `replication.plan` through the real host loader, with no server: the operation is
+/// connectionless and pure, so this only builds and loads the dylib. Ignored like
+/// the rest of this file (the release build is slow); run on demand with
+/// `cargo test -p dbengine-postgres --features abi-v2 --test live_v2 -- --ignored replication_plan`.
+#[test]
+#[ignore]
+fn replication_plan_through_the_host_loader() {
+    let temp = TempDir::new().expect("temp dir");
+    let handle = DriverLoader.load(&stage(&temp)).expect("load PostgreSQL driver");
+    assert!(
+        handle.capabilities().has(Capability::ReplicationPlan),
+        "the driver advertises replication.plan: {:?}",
+        handle.capabilities().features()
+    );
+
+    let facts = |connection: &str| {
+        json!({
+            "id": {"connection_id": connection, "database": "shop"},
+            "major": 16,
+            "superuser": true,
+            "wal_level_logical": true,
+            "conninfo": format!("host={connection} dbname=shop"),
+            "publications": [],
+            "subscriptions": [],
+        })
+    };
+    let reply = handle
+        .postgres_replication_plan(&json!({
+            "kind": "setup",
+            "group": "g",
+            "body": {
+                "nodes": [
+                    {"connection_id": "conn-a", "database": "shop"},
+                    {"connection_id": "conn-b", "database": "shop"},
+                ],
+                "topology": "full_mesh",
+                "pairs": [],
+                "conflict_policy": "disjoint_ownership",
+            },
+            "facts": [facts("conn-a"), facts("conn-b")],
+        }))
+        .expect("the host calls the driver's plan export");
+    let plans = reply["plans"].as_array().expect("the plans array");
+    assert_eq!(plans.len(), 2, "{reply}");
+    let statements: Vec<&str> = plans
+        .iter()
+        .flat_map(|plan| plan["statements"].as_array().expect("statements"))
+        .map(|statement| statement["sql"].as_str().expect("sql"))
+        .collect();
+    assert!(statements.iter().any(|sql| sql.starts_with("CREATE PUBLICATION")), "{statements:?}");
+    assert!(statements.iter().any(|sql| sql.starts_with("CREATE SUBSCRIPTION")), "{statements:?}");
+
+    // A refusal travels as DriverRejected with the planner's code, not a panic.
+    let mut refused = facts("conn-a");
+    refused["wal_level_logical"] = json!(false);
+    let error = handle
+        .postgres_replication_plan(&json!({
+            "kind": "setup",
+            "group": "g",
+            "body": {
+                "nodes": [
+                    {"connection_id": "conn-a", "database": "shop"},
+                    {"connection_id": "conn-b", "database": "shop"},
+                ],
+                "topology": "full_mesh",
+                "pairs": [],
+                "conflict_policy": "disjoint_ownership",
+            },
+            "facts": [refused, facts("conn-b")],
+        }))
+        .expect_err("a publisher without wal_level logical is refused");
+    assert_eq!(rejected_code(&error), "replication.plan_refused", "{error}");
+}
+
+/// `replication.feasibility` through the real host loader, with no server: the
+/// operation is connectionless and pure, so this only builds and loads the dylib.
+/// Ignored like the rest of this file (the release build is slow); run on demand with
+/// `cargo test -p dbengine-postgres --features abi-v2 --test live_v2 -- --ignored replication_feasibility`.
+#[test]
+#[ignore]
+fn replication_feasibility_through_the_host_loader() {
+    let temp = TempDir::new().expect("temp dir");
+    let handle = DriverLoader.load(&stage(&temp)).expect("load PostgreSQL driver");
+    assert!(
+        handle.capabilities().has(Capability::ReplicationFeasibility),
+        "the driver advertises replication.feasibility: {:?}",
+        handle.capabilities().features()
+    );
+
+    let facts = |connection: &str, wal_level_logical: bool| engine_driver_kit::api::replication::plan::NodeFacts {
+        id: engine_driver_kit::api::replication::model::NodeId { connection_id: connection.into(), database: "shop".into() },
+        major: 16,
+        superuser: true,
+        wal_level_logical,
+        conninfo: format!("host={connection} dbname=shop"),
+        publications: Vec::new(),
+        subscriptions: Vec::new(),
+    };
+    let graph = || {
+        let v1 = engine_driver_kit::api::replication::model::GroupBody {
+            nodes: vec![
+                engine_driver_kit::api::replication::model::NodeRef { connection_id: "conn-a".into(), database: "shop".into(), ..Default::default() },
+                engine_driver_kit::api::replication::model::NodeRef { connection_id: "conn-b".into(), database: "shop".into(), ..Default::default() },
+            ],
+            topology: engine_driver_kit::api::replication::model::Topology::FullMesh,
+            pairs: Vec::new(),
+            conflict_policy: engine_driver_kit::api::replication::model::ConflictPolicy::DisjointOwnership,
+        };
+        engine_driver_kit::api::replication::v2::GroupBody::from_v1(&v1)
+    };
+    let call = |wal_level_logical: bool| {
+        let request = engine_driver_kit::api::replication::feasibility::FeasibilityRequest {
+            body: graph(),
+            facts: vec![facts("conn-a", wal_level_logical), facts("conn-b", true)],
+        };
+        handle
+            .postgres_replication_feasibility(&serde_json::to_value(&request).expect("the request serializes"))
+            .expect("the host calls the driver's feasibility export")
+    };
+
+    let reply = call(true);
+    assert_eq!(reply["report"]["supported"], json!(true), "{reply}");
+
+    // A graph the facts cannot support answers with a report, not an error.
+    let reply = call(false);
+    assert_eq!(reply["report"]["supported"], json!(false), "{reply}");
+    assert!(!reply["report"]["issues"].as_array().expect("issues").is_empty(), "{reply}");
+}
+
+/// `replication.health` through the real host loader against the test server: the
+/// driver runs the constant health reads on the connected database and answers the
+/// NodeHealth wire form. Ignored like the rest of this file (needs TABLEX_TEST_PG_URI
+/// and the release build).
+#[test]
+#[ignore]
+fn replication_health_through_the_host_loader() {
+    let uri = pg_uri();
+    let expected_database = uri.rsplit('/').next().unwrap_or_default().to_string();
+    let h = Harness::new(&uri);
+    assert!(
+        h.handle.capabilities().has(Capability::ReplicationHealth),
+        "the driver advertises replication.health: {:?}",
+        h.handle.capabilities().features()
+    );
+    let health = h
+        .session
+        .postgres_replication_health(&json!({}))
+        .expect("the host calls the driver's health export");
+    println!("{}", serde_json::to_string_pretty(&health).expect("pretty health"));
+    assert_eq!(health["identity"]["database"], json!(expected_database), "{health}");
+    assert!(
+        health["identity"]["version"].as_str().is_some_and(|version| version.contains("PostgreSQL")),
+        "{health}"
+    );
+    for key in ["subscriptions", "slots", "publications", "origins", "sequences", "tables", "notes"] {
+        assert!(health[key].is_array(), "{key} is an array: {health}");
+    }
+    assert!(health["level"].as_str().is_some(), "the worst level travels: {health}");
+    // The error-counters read is version-robust (the stats row travels as JSON):
+    // it must not fail on servers whose pg_stat_subscription_stats columns were
+    // renamed (PG19 split sync_error_count and added the confl_* counters).
+    assert!(
+        !health["notes"].as_array().expect("notes").iter().any(|note| note.as_str().is_some_and(|note| note.contains("error counters"))),
+        "the error counters read succeeds on this server: {health}"
+    );
+}
+
+/// `replication.discovery` through the real host loader against the test server:
+/// the driver runs the constant discovery reads on the connected database and
+/// answers the DiscoverReply wire form (the node snapshot plus the notes of the
+/// reads that failed). Ignored like the rest of this file (needs
+/// TABLEX_TEST_PG_URI and the release build).
+#[test]
+#[ignore]
+fn replication_discovery_through_the_host_loader() {
+    let uri = pg_uri();
+    let expected_database = uri.rsplit('/').next().unwrap_or_default().to_string();
+    let h = Harness::new(&uri);
+    assert!(
+        h.handle.capabilities().has(Capability::ReplicationDiscovery),
+        "the driver advertises replication.discovery: {:?}",
+        h.handle.capabilities().features()
+    );
+    // The configured address the match signals use, parsed from the URI itself.
+    let authority = uri.split("://").nth(1).unwrap_or(&uri).split('/').next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let (host, port) = host_port.rsplit_once(':').unwrap_or((host_port, "5432"));
+    let request = json!({
+        "node": { "connection_id": "live", "database": expected_database },
+        "configured_host": host,
+        "configured_port": port.parse::<u16>().unwrap_or(5432),
+    });
+    let reply = h
+        .session
+        .postgres_replication_discover(&request)
+        .expect("the host calls the driver's discovery export");
+    println!("{}", serde_json::to_string_pretty(&reply).expect("pretty discovery"));
+    assert_eq!(reply["snapshot"]["node"]["database"], json!(expected_database), "{reply}");
+    assert_eq!(reply["snapshot"]["node"]["connection_id"], json!("live"), "{reply}");
+    assert_eq!(reply["snapshot"]["configured_host"], json!(host), "{reply}");
+    for key in ["subscriptions", "senders"] {
+        assert!(reply["snapshot"][key].is_array(), "snapshot.{key} is an array: {reply}");
+    }
+    assert!(reply["notes"].is_array(), "the notes travel: {reply}");
+    // The upstream conninfo travels parsed, never with its password.
+    for subscription in reply["snapshot"]["subscriptions"].as_array().expect("subscriptions") {
+        if let Some(upstream) = subscription["upstream"].as_object() {
+            assert!(!upstream.keys().any(|key| key.contains("password")), "{reply}");
+        }
+    }
+}
+
+/// `replication.facts` through the real host loader against the test server: the
+/// driver runs the constant facts reads on the connected database and answers the
+/// FactsReply wire form (the parsed snapshot plus the notes of the reads that
+/// failed). Ignored like the rest of this file (needs TABLEX_TEST_PG_URI and the
+/// release build).
+#[test]
+#[ignore]
+fn replication_facts_through_the_host_loader() {
+    let uri = pg_uri();
+    let expected_database = uri.rsplit('/').next().unwrap_or_default().to_string();
+    let h = Harness::new(&uri);
+    assert!(
+        h.handle.capabilities().has(Capability::ReplicationFacts),
+        "the driver advertises replication.facts: {:?}",
+        h.handle.capabilities().features()
+    );
+    let reply = h
+        .session
+        .postgres_replication_facts(&json!({}))
+        .expect("the host calls the driver's facts export");
+    println!("{}", serde_json::to_string_pretty(&reply).expect("pretty facts"));
+    let snapshot = &reply["snapshot"];
+    assert!(snapshot["major"].as_u64().is_some_and(|major| major > 0), "the major version travels: {reply}");
+    assert!(snapshot["login"]["name"].as_str().is_some_and(|name| !name.is_empty()), "the login role travels: {reply}");
+    assert_eq!(snapshot["database"]["name"], json!(expected_database), "{reply}");
+    for key in ["unreadable", "unowned", "publications", "subscriptions"] {
+        assert!(snapshot[key].is_array(), "snapshot.{key} is an array: {reply}");
+    }
+    assert!(reply["notes"].is_array(), "the notes travel: {reply}");
+}
+
+/// `replication.apply` through the real host loader against the test server: the
+/// driver runs one node's batch through its own query entry point, each statement
+/// with the operation id the host allocated for it, stopping at the first failure.
+/// The batch here is read-only (SELECTs and one failing read): the export's
+/// mechanics — delegation, per-statement results, stop semantics — without
+/// mutating anything. Ignored like the rest of this file (needs TABLEX_TEST_PG_URI
+/// and the release build).
+#[test]
+#[ignore]
+fn replication_apply_through_the_host_loader() {
+    let uri = pg_uri();
+    let h = Harness::new(&uri);
+    assert!(
+        h.handle.capabilities().has(Capability::ReplicationApply),
+        "the driver advertises replication.apply: {:?}",
+        h.handle.capabilities().features()
+    );
+    let database = uri.rsplit('/').next().unwrap_or_default().to_string();
+    let statement = |sql: &str| {
+        let operation = h.session.begin_operation().expect("the host allocates an operation id");
+        json!({ "operation_id": operation.id(), "sql": sql })
+    };
+    // A failing read in the middle: the batch stops there, the last statement
+    // never runs and is absent from the results.
+    let request = json!({
+        "database": database,
+        "statements": [
+            statement("SELECT 1"),
+            statement("SELECT * FROM pgv2_no_such_table"),
+            statement("SELECT 2"),
+        ],
+    });
+    let reply = h
+        .session
+        .postgres_replication_apply(&request)
+        .expect("the host calls the driver's apply export");
+    println!("{}", serde_json::to_string_pretty(&reply).expect("pretty apply"));
+    let results = reply["results"].as_array().expect("the results array");
+    assert_eq!(results.len(), 2, "the batch stops at the failing statement: {reply}");
+    assert_eq!(results[0]["sql"], json!("SELECT 1"), "{reply}");
+    assert!(results[0]["error"].is_null(), "{reply}");
+    assert_eq!(results[1]["sql"], json!("SELECT * FROM pgv2_no_such_table"), "{reply}");
+    assert!(results[1]["error"].as_str().is_some_and(|message| !message.is_empty()), "{reply}");
+    assert_eq!(reply["stopped"], json!(true), "{reply}");
+
+    // An all-green batch (no database key: the connection's own) runs every
+    // statement and does not stop.
+    let request = json!({ "statements": [statement("SELECT 1"), statement("SELECT 2")] });
+    let reply = h.session.postgres_replication_apply(&request).expect("the apply export");
+    assert_eq!(reply["results"].as_array().map(Vec::len), Some(2), "{reply}");
+    assert_eq!(reply["stopped"], json!(false), "{reply}");
+    assert!(reply["results"][0]["error"].is_null() && reply["results"][1]["error"].is_null(), "{reply}");
+}
