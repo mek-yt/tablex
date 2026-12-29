@@ -28,6 +28,11 @@ pub struct SubscriptionHealth {
     pub enabled: bool,
     /// The origin filter: `none` (only changes without an origin are requested) or `any`.
     pub origin: String,
+    /// Whether the server actually reports `suborigin` (PostgreSQL 16+). Before 16 the
+    /// implicit `any` is the only behavior and the option does not exist, so it is not
+    /// warning evidence; older replies omitting this field count as not reported.
+    #[serde(default)]
+    pub origin_reported: bool,
     pub slot: Option<String>,
     pub disable_on_error: bool,
     pub publications: Vec<String>,

@@ -170,7 +170,9 @@ fn level_without_historical_apply(subscription: &SubscriptionHealth) -> Level {
     } else if !checks::subscription_ongoing(subscription) {
         // Historical apply counters must not hide a currently down apply worker.
         Level::Crit
-    } else if subscription.origin != "none" {
+    } else if subscription.origin_reported && subscription.origin != "none" {
+        // Only a reported suborigin (16+) is warning evidence; the implicit pre-16
+        // `any` default is not.
         Level::Warn
     } else {
         Level::Normal
@@ -817,6 +819,7 @@ mod tests {
             name: "sub".into(),
             enabled: true,
             origin: "any".into(),
+            origin_reported: true,
             slot: Some("slot".into()),
             disable_on_error: false,
             publications: vec!["pub".into()],

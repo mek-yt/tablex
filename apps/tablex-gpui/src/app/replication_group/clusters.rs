@@ -1569,6 +1569,7 @@ mod tests {
             name: name.to_owned(),
             enabled: true,
             origin: "none".to_owned(),
+            origin_reported: true,
             slot: Some(name.to_owned()),
             disable_on_error: false,
             publications: publications.iter().map(|name| (*name).to_owned()).collect(),

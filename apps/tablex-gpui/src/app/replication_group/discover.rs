@@ -88,6 +88,16 @@ fn compatible_optional_field(first: &Option<String>, second: &Option<String>) ->
     }
 }
 
+/// Ports compare like the other optional fields: two known ports must agree, while an
+/// unknown port contradicts nothing. A sender row has no listening port to report (its
+/// client port is ephemeral), so host-only sender endpoints stay mergeable.
+fn compatible_optional_port(first: Option<u16>, second: Option<u16>) -> bool {
+    match (first, second) {
+        (Some(first), Some(second)) => first == second,
+        _ => true,
+    }
+}
+
 /// Display-only endpoint compatibility. Unknown fields stay compatible, but explicit
 /// conflicts never merge. This does not infer a saved-connection identity.
 fn compatible_endpoints(first: &Conninfo, second: &Conninfo) -> bool {
@@ -99,7 +109,7 @@ fn compatible_endpoints(first: &Conninfo, second: &Conninfo) -> bool {
     !first_host.is_empty()
         && !second_host.is_empty()
         && first_host == second_host
-        && first.port == second.port
+        && compatible_optional_port(first.port, second.port)
         && compatible_optional_field(&first.dbname, &second.dbname)
         && compatible_optional_field(&first.user, &second.user)
 }
@@ -122,7 +132,7 @@ fn compatible_alias_endpoints(first: &ScanNode, second: &ScanNode) -> bool {
     };
     !host_addr(first_host).is_empty()
         && !host_addr(second_host).is_empty()
-        && first.port == second.port
+        && compatible_optional_port(first.port, second.port)
         && compatible_optional_field(&first.dbname, &second.dbname)
         && compatible_optional_field(&first.user, &second.user)
 }
@@ -161,22 +171,26 @@ fn sender_report_name(sender: &SenderSnapshot, name: &str) -> bool {
         && (sender.application_name.as_deref() == Some(name) || sender.slot_name.as_deref() == Some(name))
 }
 
+/// The peer a sender row points at, for display and endpoint evidence. The client
+/// port is the replication connection's ephemeral source port, not the peer's
+/// listening port, so it is deliberately not part of the endpoint: comparing it
+/// with saved endpoints invents port conflicts and matches.
 fn sender_endpoint(sender: &SenderSnapshot) -> Conninfo {
     Conninfo {
         host: sender.client_addr.clone(),
-        port: sender.client_port,
+        port: None,
         dbname: None,
         user: None,
     }
 }
 
 /// Worker state is health evidence, not identity. Explicitly joined sender aliases
-/// therefore keep matching when streaming changes to catchup or another worker state.
+/// therefore keep matching when streaming changes to catchup or another worker state,
+/// and when a reconnect gives the same logical sender a new ephemeral client port.
 fn same_sender_identity(first: &SenderSnapshot, second: &SenderSnapshot) -> bool {
     first.slot_name == second.slot_name
         && first.application_name == second.application_name
         && first.client_addr == second.client_addr
-        && first.client_port == second.client_port
 }
 
 /// A successful read confirms the endpoint of the explicitly selected node. Use it
@@ -776,6 +790,14 @@ impl Scan {
             .map(|node| (node.key.clone(), node.snapshot.clone().expect("readable nodes have snapshots")))
             .collect();
         self.generation += 1;
+        // Automatic evidence is recomputed from this generation's reports only: a link
+        // may recover when the ambiguity that greyed it goes away, and lose resolution
+        // when a new report contradicts it. Explicit user joins keep their dominance.
+        for link in &mut self.links {
+            if !link.resolution_explicit {
+                link.allow_resolution = true;
+            }
+        }
         for (key, snapshot) in &sources {
             self.merge_remote_reports(key, snapshot);
         }
@@ -824,14 +846,30 @@ impl Scan {
             .collect()
     }
 
-    fn reciprocal_override_is_unambiguous(
-        &self,
-        source: &str,
-        reported: Option<&Conninfo>,
-        selected: &str,
-    ) -> bool {
-        let candidates = self.endpoint_candidates(source, reported);
-        candidates.len() <= 1 || candidates.contains(selected)
+    /// The box this source's report for `subscription` already points at, when it is
+    /// unique. Reusing it keeps a user assignment stable across rebuilds instead of
+    /// minting a fresh grey box for an endpoint-less report.
+    fn report_box_for(&self, source: &str, subscription: &str) -> Option<String> {
+        let mut keys = self
+            .links
+            .iter()
+            .filter(|link| link.subscriber == source && link.subscription == subscription)
+            .map(|link| link.publisher.as_str());
+        let first = keys.next()?;
+        if keys.any(|key| key != first) {
+            None
+        } else {
+            Some(first.to_string())
+        }
+    }
+
+    /// Whether a reciprocal proof may override the automatic completion for a report:
+    /// only when the report's exact endpoint candidates are unambiguous. Several exact
+    /// endpoint boxes stay ambiguous even when the proof names one of them — the
+    /// override must not pick a winner among them. A single candidate may be a stale
+    /// display duplicate of the proven box, so it does not block the override.
+    fn reciprocal_override_is_unambiguous(&self, source: &str, reported: Option<&Conninfo>) -> bool {
+        self.endpoint_candidates(source, reported).len() <= 1
     }
 
     fn complete_publisher(&self, source: &str, subscription: &SubSnapshot) -> CompletionMatch {
@@ -861,6 +899,60 @@ impl Scan {
         self.completion_with_endpoint(name, endpoint, subscription.upstream.as_ref())
     }
 
+    /// Whether the subscriber's own report for this sender's subscription names an
+    /// upstream endpoint that exactly identifies a different readable publisher. The
+    /// two reports then disagree about the same subscription, so the sender report
+    /// must not resolve the link by itself.
+    fn subscriber_report_contradicts(&self, source: &str, subscriber: &str, sender: &SenderSnapshot) -> bool {
+        let subscription = sender
+            .application_name
+            .clone()
+            .or_else(|| sender.slot_name.clone())
+            .unwrap_or_default();
+        if subscription.trim().is_empty() {
+            return false;
+        }
+        let Some(snapshot) = self.node(subscriber).and_then(|node| node.snapshot.as_ref()) else {
+            return false;
+        };
+        snapshot.subscriptions.iter().any(|row| {
+            if !subscription_report_name(row, &subscription) {
+                return false;
+            }
+            let Some(endpoint) = row.upstream.as_ref().filter(|endpoint| endpoint.host.is_some()) else {
+                return false;
+            };
+            self.nodes.iter().any(|candidate| {
+                candidate.key != source
+                    && candidate.key != subscriber
+                    && candidate.readable()
+                    && candidate.reported.as_ref() == Some(endpoint)
+            })
+        })
+    }
+
+    /// Whether the subscriber's own report for this sender's subscription carries an
+    /// unparseable upstream conninfo. That report is positive ambiguity evidence, so
+    /// sender reports must stay grey too — softly, without recording a hard conflict
+    /// that would veto a link the user confirmed by assigning the report's own box.
+    fn subscriber_report_unparseable(&self, subscriber: &str, sender: &SenderSnapshot) -> bool {
+        let subscription = sender
+            .application_name
+            .clone()
+            .or_else(|| sender.slot_name.clone())
+            .unwrap_or_default();
+        if subscription.trim().is_empty() {
+            return false;
+        }
+        self.node(subscriber)
+            .and_then(|node| node.snapshot.as_ref())
+            .is_some_and(|snapshot| {
+                snapshot.subscriptions.iter().any(|row| {
+                    subscription_report_name(row, &subscription) && row.upstream_error.is_some()
+                })
+            })
+    }
+
     fn complete_subscriber(&self, source: &str, sender: &SenderSnapshot) -> CompletionMatch {
         let names = self
             .nodes
@@ -886,16 +978,19 @@ impl Scan {
         };
         let name = completion_match(names);
         let endpoint = completion_match(endpoints);
-        self.completion_with_endpoint(name, endpoint, Some(&reported))
-    }
-
-    fn resolution_for_key(&self, key: &str, automatic: ResolutionEvidence) -> ResolutionEvidence {
-        match automatic {
-            ResolutionEvidence::Explicit => ResolutionEvidence::Explicit,
-            ResolutionEvidence::Conflict => ResolutionEvidence::Conflict,
-            ResolutionEvidence::Automatic(_) if self.confirmed_keys.contains(key) => ResolutionEvidence::Explicit,
-            automatic => automatic,
+        // A unique name match still loses to the subscriber's own contrary report:
+        // leave the link unmatched rather than guess against it. An unparseable
+        // upstream on the subscriber's own report is ambiguity evidence too, but a
+        // soft one — it greys the report without recording a hard conflict.
+        if let CompletionMatch::One(key) = &name {
+            if self.subscriber_report_contradicts(source, key, sender) {
+                return CompletionMatch::Conflict(key.clone());
+            }
+            if self.subscriber_report_unparseable(key, sender) {
+                return CompletionMatch::Ambiguous;
+            }
         }
+        self.completion_with_endpoint(name, endpoint, Some(&reported))
     }
 
     fn merge_remote_reports(&mut self, source: &str, snapshot: &NodeSnapshot) {
@@ -909,6 +1004,28 @@ impl Scan {
                 Some(key) => {
                     resolution = ResolutionEvidence::Explicit;
                     key
+                }
+                None if subscription.upstream_error.is_some() => {
+                    // An unparseable upstream conninfo is positive evidence of
+                    // ambiguity (several hosts, no usable endpoint), so name-only
+                    // completion would be a guess. Keep the report's own box grey for
+                    // the user to assign; a box the user confirmed by reading it may
+                    // still resolve on that explicit assignment.
+                    match self.report_box_for(source, &subscription.name) {
+                        Some(key) if self.confirmed_keys.contains(&key) => key,
+                        Some(key) => {
+                            resolution = ResolutionEvidence::Automatic(false);
+                            key
+                        }
+                        None => {
+                            resolution = ResolutionEvidence::Automatic(false);
+                            self.upstream_node(
+                                subscription.upstream.clone(),
+                                &subscription.name,
+                                subscription.upstream_error.clone(),
+                            )
+                        }
+                    }
                 }
                 None => match self.complete_publisher(source, &subscription) {
                     CompletionMatch::One(key) => key,
@@ -936,11 +1053,10 @@ impl Scan {
                                 false,
                                 subscription.upstream.as_ref(),
                             )
-                            .filter(|key| {
+                            .filter(|_| {
                                 self.reciprocal_override_is_unambiguous(
                                     source,
                                     subscription.upstream.as_ref(),
-                                    key,
                                 )
                             });
                         if let Some(key) = reciprocal {
@@ -969,7 +1085,10 @@ impl Scan {
             } else {
                 publisher
             };
-            let resolution = self.resolution_for_key(&publisher, resolution);
+            // A confirmed read never promotes automatic evidence to explicit: the user
+            // confirmed the box, not the link, so later contradictory evidence must
+            // still be able to leave the link unmatched. Only an explicit user join
+            // (the alias path above) marks a link explicit.
             self.add_reported_link(
                 source,
                 publisher,
@@ -1008,7 +1127,8 @@ impl Scan {
                         let reciprocal = self
                             .reciprocal_completion(source, &subscription, true, Some(&reported))
                             .filter(|key| {
-                                self.reciprocal_override_is_unambiguous(source, Some(&reported), key)
+                                self.reciprocal_override_is_unambiguous(source, Some(&reported))
+                                    && !self.subscriber_report_unparseable(key, &sender)
                             });
                         if let Some(key) = reciprocal {
                             key
@@ -1028,7 +1148,6 @@ impl Scan {
             } else {
                 subscriber
             };
-            let resolution = self.resolution_for_key(&subscriber, resolution);
             self.add_reported_link(source, source.to_string(), subscriber, &subscription, Vec::new(), resolution);
         }
     }
@@ -1568,7 +1687,7 @@ mod tests {
         let mut scan = Scan::new(&target("pg1", "shop"));
         scan.apply_seed_snapshot(snapshot, Vec::new());
         assert_eq!(scan.nodes.len(), 3);
-        assert_eq!(scan.nodes[1].name, "10.0.0.2:5432");
+        assert_eq!(scan.nodes[1].name, "10.0.0.2", "the ephemeral client port is not a peer endpoint");
         assert_eq!(scan.links[0].subscription, "sub_a");
         assert_eq!(scan.links[1].subscription, "sub_b");
     }
@@ -2158,5 +2277,138 @@ mod tests {
         let mut notes = Vec::new();
         assert!(snapshot_from_driver(serde_json::to_value(reply).unwrap(), &mut notes).is_err());
         assert_eq!(notes, ["read failed"]);
+    }
+
+    fn shared_sender(name: &str) -> SenderSnapshot {
+        SenderSnapshot {
+            slot_name: Some(name.to_string()),
+            application_name: Some(name.to_string()),
+            client_addr: Some("pg1".to_string()),
+            client_port: Some(5432),
+            state: "streaming".to_string(),
+        }
+    }
+
+    fn read_publisher(scan: &mut Scan, key: &str, id: &str, senders: Vec<SenderSnapshot>) {
+        scan.bind(
+            key,
+            NodeId { connection_id: id.to_string(), database: "shop".to_string() },
+            id.to_string(),
+        );
+        scan.apply_remote_snapshot(
+            key,
+            NodeSnapshot {
+                node: NodeId { connection_id: id.to_string(), database: "shop".to_string() },
+                server_addr: Some(id.to_string()),
+                server_port: Some(5432),
+                senders,
+                ..Default::default()
+            },
+            Vec::new(),
+        );
+    }
+
+    #[test]
+    fn ambiguous_publishers_stay_unresolved_after_confirmed_reads() {
+        // The production path (bind + read) confirms the boxes. Reading the first
+        // publisher alone may resolve the link on clean evidence, but the second
+        // publisher's contradictory report must revoke it: a confirmed box is not a
+        // confirmed link, and no automatic evidence may dominate later contradictions.
+        let mut scan = Scan::new(&target("pg1", "shop"));
+        let mut seed = seed_snapshot();
+        seed.subscriptions = vec![subscription("sub_shared", Some(upstream("pg2", 5432)))];
+        seed.senders.clear();
+        scan.apply_seed_snapshot(seed, Vec::new());
+        scan.seed_node_mut().reported = Some(upstream("pg1", 9999));
+        let first = scan.links[0].publisher.clone();
+        let second = scan.fresh_upstream_node(Some(upstream("pg3", 5432)), "other", None);
+        // Both boxes are assigned before either is read, as the picker allows.
+        for (key, id) in [(first.as_str(), "pg2"), (second.as_str(), "pg3")] {
+            scan.bind(key, NodeId { connection_id: id.to_string(), database: "shop".to_string() }, id.to_string());
+        }
+        read_publisher(&mut scan, &first, "pg2", vec![shared_sender("sub_shared")]);
+        read_publisher(&mut scan, &second, "pg3", vec![shared_sender("sub_shared")]);
+        assert!(scan.links.iter().all(|link| !link.resolved), "{:?}", scan.links);
+        assert!(matches!(scan.resolved_topology(), Err(DraftError::Empty)));
+    }
+
+    #[test]
+    fn an_unparseable_upstream_never_auto_completes_on_names() {
+        // A conninfo that fails to parse is positive ambiguity evidence: neither the
+        // subscription report nor a sender report may auto-complete the link onto a
+        // node that was read for another report. The user's own assignment of the
+        // report's box may still resolve it.
+        let mut scan = Scan::new(&target("pg1", "shop"));
+        let mut seed = seed_snapshot();
+        seed.subscriptions = vec![
+            subscription("sub_known", Some(upstream("pg2", 5432))),
+            SubSnapshot {
+                upstream_error: Some("multiple hosts".to_string()),
+                ..subscription("sub_broken", None)
+            },
+        ];
+        seed.senders.clear();
+        scan.apply_seed_snapshot(seed, Vec::new());
+        let known = scan.links.iter().find(|link| link.subscription == "sub_known").unwrap().publisher.clone();
+        let broken = scan.links.iter().find(|link| link.subscription == "sub_broken").unwrap().publisher.clone();
+        // pg2 is read for sub_known's report; its catalog also shows a sender named
+        // sub_broken (another subscriber reusing the name).
+        read_publisher(&mut scan, &known, "pg2", vec![shared_sender("sub_known"), shared_sender("sub_broken")]);
+        let link = scan
+            .links
+            .iter()
+            .find(|link| link.subscription == "sub_broken" && link.subscriber == SEED_KEY)
+            .unwrap();
+        assert!(!link.resolved, "{:?}", scan.links);
+        assert_eq!(link.publisher, broken, "the report keeps its own grey box: {:?}", scan.links);
+        // The user assigns the report's own box and reads it: the explicit pick resolves.
+        read_publisher(&mut scan, &broken, "pg3", vec![shared_sender("sub_broken")]);
+        let link = scan
+            .links
+            .iter()
+            .find(|link| link.subscription == "sub_broken" && link.subscriber == SEED_KEY)
+            .unwrap();
+        assert!(link.resolved, "{:?}", scan.links);
+        assert_eq!(link.publisher, broken);
+    }
+
+    #[test]
+    fn sender_endpoints_carry_no_ephemeral_port() {
+        let sender = SenderSnapshot {
+            slot_name: Some("slot_a".to_string()),
+            application_name: Some("sub_a".to_string()),
+            client_addr: Some("10.0.0.2/32".to_string()),
+            client_port: Some(51344),
+            state: "streaming".to_string(),
+        };
+        let endpoint = sender_endpoint(&sender);
+        assert_eq!(endpoint.host.as_deref(), Some("10.0.0.2/32"));
+        assert_eq!(endpoint.port, None, "the client port is ephemeral, not the peer's listening port");
+        // A reconnect changes the ephemeral port but not the logical sender identity.
+        let reconnected = SenderSnapshot { client_port: Some(51345), ..sender.clone() };
+        assert!(same_sender_identity(&sender, &reconnected));
+    }
+
+    #[test]
+    fn a_reciprocal_override_never_picks_among_several_endpoint_boxes() {
+        let mut scan = Scan::new(&target("pg1", "shop"));
+        let endpoint = upstream("pg2", 5432);
+        let first = scan.fresh_upstream_node(Some(endpoint.clone()), "sub_a", None);
+        let second = scan.fresh_upstream_node(Some(endpoint.clone()), "sub_b", None);
+        assert_ne!(first, second);
+        assert!(
+            !scan.reciprocal_override_is_unambiguous(SEED_KEY, Some(&endpoint)),
+            "several exact endpoint boxes stay ambiguous even when a proof names one"
+        );
+        scan.nodes.retain(|node| node.key != second);
+        assert!(
+            scan.reciprocal_override_is_unambiguous(SEED_KEY, Some(&endpoint)),
+            "a single exact candidate (a stale duplicate included) may pass"
+        );
+        assert!(
+            scan.reciprocal_override_is_unambiguous(SEED_KEY, Some(&upstream("pg9", 5432))),
+            "no exact candidate lets the proof reconcile report shapes"
+        );
+        let _ = first;
     }
 }

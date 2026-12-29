@@ -17,11 +17,13 @@ pub const IDENTITY_SQL: &str =
 /// The cluster id; only a superuser can call `pg_control_system()`, so this check is
 /// allowed to fail and say so.
 pub const CLUSTER_SQL: &str = "SELECT system_identifier::text FROM pg_control_system()";
-/// The subscriptions of the current database. The whole catalog row travels as JSON
-/// so columns added in PostgreSQL 15/16 do not make the read fail on older servers.
+/// The subscriptions of the current database. The catalog row travels as JSON so
+/// columns added in PostgreSQL 15/16 do not make the read fail on older servers, minus
+/// `subconninfo`: the connection string carries the replication password and is read
+/// separately by the privileged discovery scan, never by this health read.
 /// Before 16 subscriptions behaved as `origin = any`; before 15 they had no
 /// disable-on-error option, which are the defaults used by [`subscription_row`].
-pub const SUBSCRIPTIONS_SQL: &str = "SELECT to_jsonb(s)::text FROM pg_subscription s WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database()) ORDER BY s.subname";
+pub const SUBSCRIPTIONS_SQL: &str = "SELECT (to_jsonb(s) - 'subconninfo')::text FROM pg_subscription s WHERE s.subdbid = (SELECT d.oid FROM pg_database d WHERE d.datname = current_database()) ORDER BY s.subname";
 /// The workers of the current database's subscriptions. A stats row can have a
 /// NULL PID while its worker is down; the parser accepts only the main apply row
 /// (`relid IS NULL`) with a real PID, never a table-synchronization worker.
@@ -131,6 +133,9 @@ pub(crate) struct SubscriptionRow {
     pub(crate) name: String,
     pub(crate) enabled: bool,
     pub(crate) origin: String,
+    /// Whether the row actually carries `suborigin` (PostgreSQL 16+); the implicit
+    /// pre-16 `any` default is not warning evidence.
+    pub(crate) origin_reported: bool,
     pub(crate) slot: Option<String>,
     pub(crate) disable_on_error: bool,
     pub(crate) publications: Vec<String>,
@@ -154,11 +159,9 @@ pub(crate) fn subscription_row(row: &[Option<String>]) -> Result<SubscriptionRow
         .get("subenabled")
         .and_then(serde_json::Value::as_bool)
         .ok_or_else(|| format!("subscription {name} has no subenabled"))?;
-    let origin = object
-        .get("suborigin")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("any")
-        .to_string();
+    let origin_value = object.get("suborigin").and_then(serde_json::Value::as_str);
+    let origin_reported = origin_value.is_some();
+    let origin = origin_value.unwrap_or("any").to_string();
     let slot = object
         .get("subslotname")
         .and_then(serde_json::Value::as_str)
@@ -179,6 +182,7 @@ pub(crate) fn subscription_row(row: &[Option<String>]) -> Result<SubscriptionRow
         name: name.to_string(),
         enabled,
         origin,
+        origin_reported,
         slot,
         disable_on_error,
         publications,
@@ -350,7 +354,9 @@ fn parse_subscriptions(rows: &CheckRows, notes: &mut Vec<String>) -> (Vec<Subscr
             level = Level::Warn;
             warnings.push("the subscription is disabled".to_string());
         }
-        if subscription.origin != "none" {
+        // Only a server that actually reports `suborigin` (16+) warns about it: before
+        // 16 the implicit `any` is the only behavior and the option does not exist.
+        if subscription.origin_reported && subscription.origin != "none" {
             level = level.max(Level::Warn);
             warnings.push(format!(
                 "origin is '{}': in a mutual setup changes ping-pong until it is 'none'",
@@ -388,6 +394,7 @@ fn parse_subscriptions(rows: &CheckRows, notes: &mut Vec<String>) -> (Vec<Subscr
             name,
             enabled: subscription.enabled,
             origin: subscription.origin,
+            origin_reported: subscription.origin_reported,
             slot: subscription.slot,
             disable_on_error: subscription.disable_on_error,
             publications: subscription.publications,
@@ -526,6 +533,15 @@ mod tests {
         for sql in [SUBSCRIPTIONS_SQL, WORKERS_SQL, ERRORS_SQL, SLOTS_SQL] {
             assert!(sql.contains("current_database()"), "the cluster-wide catalog read is scoped: {sql}");
         }
+        // The health read never pulls the replication password: subconninfo is read
+        // separately by the privileged discovery scan, not by these constant checks.
+        for sql in [WORKERS_SQL, ERRORS_SQL, SLOTS_SQL, PUBLICATIONS_SQL, IDENTITY_SQL, CLUSTER_SQL] {
+            assert!(!sql.contains("subconninfo"), "the health read keeps the secret out: {sql}");
+        }
+        assert!(
+            SUBSCRIPTIONS_SQL.contains("- 'subconninfo'"),
+            "the JSON row drops the secret explicitly: {SUBSCRIPTIONS_SQL}"
+        );
     }
 
     #[test]
@@ -697,10 +713,34 @@ mod tests {
         let health = node_health(&rows);
         let subscription = &health.subscriptions[0];
         assert_eq!(subscription.origin, "any", "before 16 all origins were applied");
+        assert!(!subscription.origin_reported, "before 16 the server reports no suborigin");
         assert!(!subscription.disable_on_error, "before 15 there was no disable-on-error option");
         assert_eq!(subscription.publications, ["pub_a"]);
         assert!(!health.read_failed);
-        assert_eq!(subscription.level, Level::Warn, "the implicit any origin still warns about loops");
+        assert_eq!(subscription.level, Level::Normal, "the implicit pre-16 any origin is not warning evidence");
+    }
+
+    #[test]
+    fn a_reported_origin_still_warns_and_roundtrips_on_the_wire() {
+        // PostgreSQL 16+ reports suborigin; an explicit `any` keeps the loop warning.
+        let mut rows = empty();
+        rows.subscriptions = Ok(vec![subscription("sub_b", true, Some("any"), "slot_b", Some(false), &["pub_a"])]);
+        rows.workers = Ok(text_rows(&[["sub_b", "4242", "0/1000", "0/2000"]]));
+        let health = node_health(&rows);
+        let subscription = &health.subscriptions[0];
+        assert!(subscription.origin_reported);
+        assert_eq!(subscription.level, Level::Warn);
+        assert!(subscription.warnings.iter().any(|warning| warning.contains("ping-pong")));
+        // The wire carries the flag so the app applies the same rule after a reload.
+        let wire = serde_json::to_value(subscription).unwrap();
+        assert_eq!(wire["origin_reported"], serde_json::json!(true));
+        let parsed: super::SubscriptionHealth = serde_json::from_value(wire).unwrap();
+        assert!(parsed.origin_reported);
+        // Older replies without the flag count as not reported, never as a warning.
+        let mut legacy = serde_json::to_value(subscription).unwrap();
+        legacy.as_object_mut().unwrap().remove("origin_reported");
+        let parsed: super::SubscriptionHealth = serde_json::from_value(legacy).unwrap();
+        assert!(!parsed.origin_reported);
     }
 
     #[test]
